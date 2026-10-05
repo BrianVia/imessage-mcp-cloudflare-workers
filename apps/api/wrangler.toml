@@ -1,0 +1,28 @@
+name = "imessage-mcp"
+main = "src/index.ts"
+compatibility_date = "2026-03-01"
+workers_dev = false
+
+# Only production is deployed. The default env exists for `wrangler dev --local`.
+[[d1_databases]]
+binding = "DB"
+database_name = "imessage-mcp-prod"
+database_id = "2e220d42-f9af-42c4-a862-1635453af1c7"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["17 * * * *"]
+
+[env.production]
+name = "imessage-mcp-prod"
+workers_dev = false
+routes = [{ pattern = "messages.brianvia.com", custom_domain = true }]
+
+[env.production.triggers]
+crons = ["17 * * * *"]
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "imessage-mcp-prod"
+database_id = "2e220d42-f9af-42c4-a862-1635453af1c7"
+migrations_dir = "migrations"

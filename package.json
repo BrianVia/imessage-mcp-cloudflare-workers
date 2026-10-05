@@ -1,0 +1,18 @@
+{
+  "name": "imessage-mcp-cloudflare-workers",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.12.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @imessage-mcp/api dev",
+    "deploy": "pnpm --filter @imessage-mcp/api deploy:prod",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "oxlint",
+    "fmt": "oxfmt"
+  },
+  "devDependencies": {
+    "oxfmt": "latest",
+    "oxlint": "latest",
+    "typescript": "^5.6.3"
+  }
+}

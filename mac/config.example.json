@@ -1,0 +1,6 @@
+{
+  "api_url": "https://messages.brianvia.com",
+  "window_days": 90,
+  "allowlist": [],
+  "denylist": []
+}
