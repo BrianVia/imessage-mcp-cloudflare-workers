@@ -29,8 +29,12 @@ tail ~/Library/Logs/imessage-push.log
 binary** (e.g. `/Users/via/.bun/bin/bun`) in System Settings > Privacy &
 Security > Full Disk Access and switch it on. If FDA is missing the log says
 `Full Disk Access needed for <path>`. Use that path. Updating bun can replace
-the binary, so recheck FDA after an upgrade. If contact names are missing,
-also allow bun under Contacts.
+the binary, so recheck FDA after an upgrade.
+
+Contact names need Contacts access for the same bun binary (System Settings >
+Privacy & Security > Contacts). Without it, new messages arrive with handles
+only and each `imsg` call stalls ~3 s on the permission check. Names pushed
+earlier (e.g. from an SSH run) are kept, not erased.
 
 ## Config
 

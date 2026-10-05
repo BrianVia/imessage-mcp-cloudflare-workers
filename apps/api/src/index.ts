@@ -493,6 +493,8 @@ app.post("/ingest", async (c) => {
     attachments: JSON.stringify(msg.attachments.map(cleanAttachment)),
   }));
   const col = (name: string) => `json_extract(value, '$.${name}')`;
+  // Contact names need the pusher to have Contacts access; a push without them
+  // (null names) keeps names an earlier push supplied instead of erasing them.
   const stmts: D1PreparedStatement[] = [
     // ROWIDs change if chat.db is rebuilt (e.g. a new Mac); guid is the stable identity,
     // so drop any row holding an incoming guid under a different id before upserting by id.
@@ -508,8 +510,11 @@ app.post("/ingest", async (c) => {
          SELECT ${["chat_id", "guid", "display_name", "contact_name", "identifier", "service", "is_group", "participants", "last_message_at"].map(col).join(", ")}
          FROM json_each(?1) WHERE true
          ON CONFLICT(chat_id) DO UPDATE SET guid = excluded.guid, display_name = excluded.display_name,
-           contact_name = excluded.contact_name, identifier = excluded.identifier, service = excluded.service,
-           is_group = excluded.is_group, participants = excluded.participants, last_message_at = excluded.last_message_at`,
+           contact_name = COALESCE(excluded.contact_name, chats.contact_name), identifier = excluded.identifier,
+           service = excluded.service, is_group = excluded.is_group,
+           participants = CASE WHEN excluded.participants LIKE '%"name":"%' OR chats.participants NOT LIKE '%"name":"%'
+             THEN excluded.participants ELSE chats.participants END,
+           last_message_at = excluded.last_message_at`,
       )
       .bind(JSON.stringify(chatRows)),
     db
@@ -524,7 +529,7 @@ app.post("/ingest", async (c) => {
          SELECT ${["id", "guid", "chat_id", "sender", "sender_name", "is_from_me", "text", "service", "reply_to_guid", "created_at", "attachments"].map(col).join(", ")}
          FROM json_each(?1) WHERE true
          ON CONFLICT(id) DO UPDATE SET guid = excluded.guid, chat_id = excluded.chat_id, sender = excluded.sender,
-           sender_name = excluded.sender_name, is_from_me = excluded.is_from_me, text = excluded.text,
+           sender_name = COALESCE(excluded.sender_name, messages.sender_name), is_from_me = excluded.is_from_me, text = excluded.text,
            service = excluded.service, reply_to_guid = excluded.reply_to_guid, created_at = excluded.created_at,
            attachments = excluded.attachments`,
       )
