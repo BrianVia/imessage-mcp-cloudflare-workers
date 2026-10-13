@@ -1,9 +1,11 @@
 // Pushes recent iMessage history to the read-only mirror Worker.
 // Only ever runs `imsg chats` and `imsg history` — nothing that sends or changes Messages.
+// Contact names come from the AddressBook databases, opened read-only (see contacts.ts).
 // Logs counts only, never message content.
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { loadContacts, normalizeHandle } from "./contacts";
 
 interface Config {
   api_url: string;
@@ -42,6 +44,7 @@ interface ImsgMessage {
 const HOME = homedir();
 const CONFIG_PATH = join(HOME, ".config/imessage-push/config.json");
 const STATE_PATH = join(HOME, ".config/imessage-push/state.json");
+const CONTACTS_PATH = join(HOME, ".config/imessage-push/contacts.json");
 const CHAT_DB = join(HOME, "Library/Messages/chat.db");
 const OVERLAP_MS = 15 * 60_000;
 const BATCH_MESSAGES = 500;
@@ -147,8 +150,13 @@ async function main() {
 
   const startedAt = new Date();
   const windowStart = startedAt.getTime() - config.window_days * 86_400_000;
-  const state = readJson<{ last_success_at?: string }>(STATE_PATH);
-  const lastSuccess = state?.last_success_at ? Date.parse(state.last_success_at) - OVERLAP_MS : windowStart;
+  const state = readJson<{ last_success_at?: string; contacts_hash?: string }>(STATE_PATH);
+  const contacts = loadContacts(HOME, CONTACTS_PATH);
+  // New or changed contacts re-send the whole window so older rows pick up the names.
+  const lastSuccess =
+    state?.last_success_at && state.contacts_hash === contacts.hash
+      ? Date.parse(state.last_success_at) - OVERLAP_MS
+      : windowStart;
   const since = new Date(Math.max(windowStart, lastSuccess)).toISOString();
 
   const allChats = await imsg<ImsgChat>(bin, ["chats", "--limit", "100000"]);
@@ -167,21 +175,28 @@ async function main() {
     );
   }
 
-  // imsg gives participants as bare handles; borrow contact names from message senders.
+  // imsg gives participants as bare handles; prefer AddressBook names, then names imsg put on senders.
   const names = new Map<string, string>();
   for (const m of messages) if (m.sender && m.sender_name) names.set(m.sender, m.sender_name);
+  const nameOf = (handle?: string | null) =>
+    (handle && (contacts.names.get(normalizeHandle(handle)) ?? names.get(handle))) || null;
   const chatById = new Map(changed.map((c) => [c.id, c]));
-  const chats = changed.map((c) => ({
-    chat_id: c.id,
-    guid: c.guid,
-    display_name: c.display_name || c.name || null,
-    contact_name: c.contact_name || null,
-    identifier: c.identifier || null,
-    service: c.service || null,
-    is_group: !!c.is_group,
-    participants: (c.participants ?? []).map((handle) => ({ handle, name: names.get(handle) ?? null })),
-    last_message_at: c.last_message_at ?? null,
-  }));
+  const chats = changed.map((c) => {
+    // 1:1 chats usually carry the bare handle as their title; drop it so the contact name shows instead.
+    const title = c.display_name || c.name || null;
+    const titleIsHandle = !!title && !!c.identifier && normalizeHandle(title) === normalizeHandle(c.identifier);
+    return {
+      chat_id: c.id,
+      guid: c.guid,
+      display_name: titleIsHandle ? null : title,
+      contact_name: c.contact_name || (c.is_group ? null : nameOf(c.identifier)),
+      identifier: c.identifier || null,
+      service: c.service || null,
+      is_group: !!c.is_group,
+      participants: (c.participants ?? []).map((handle) => ({ handle, name: nameOf(handle) })),
+      last_message_at: c.last_message_at ?? null,
+    };
+  });
   const payload = messages
     .filter((m) => Date.parse(m.created_at) >= windowStart)
     .map((m) => ({
@@ -189,7 +204,7 @@ async function main() {
       guid: m.guid,
       chat_id: m.chat_id,
       sender: m.sender || null,
-      sender_name: m.sender_name || null,
+      sender_name: m.sender_name || nameOf(m.sender),
       is_from_me: !!m.is_from_me,
       text: m.text ?? null,
       service: chatById.get(m.chat_id)?.service ?? null,
@@ -226,9 +241,9 @@ async function main() {
   }
 
   mkdirSync(dirname(STATE_PATH), { recursive: true });
-  writeFileSync(STATE_PATH, JSON.stringify({ last_success_at: startedAt.toISOString() }, null, 2));
+  writeFileSync(STATE_PATH, JSON.stringify({ last_success_at: startedAt.toISOString(), contacts_hash: contacts.hash }, null, 2));
   log(
-    `ok since=${since} chats=${chats.length} messages=${payload.length} batches=${batches.length} ` +
+    `ok since=${since} contacts=${contacts.names.size} chats=${chats.length} messages=${payload.length} batches=${batches.length} ` +
       `purged_chats=${purgeGuids.length} pruned_messages=${pruned.messages} pruned_chats=${pruned.chats}`,
   );
 }
